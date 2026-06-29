@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Local Memory MCP</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Sidebar navigation -->
+    <nav class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">&#x1F9E0;</span>
+        <span class="brand-text">Local Memory</span>
+      </div>
+      <button class="nav-item active" data-panel="activity">
+        <span class="nav-ico">&#x1F4E1;</span> Activity Feed
+      </button>
+      <button class="nav-item" data-panel="vault">
+        <span class="nav-ico">&#x1F5C3;</span> Memory Vault
+      </button>
+      <button class="nav-item" data-panel="privacy">
+        <span class="nav-ico">&#x1F512;</span> Privacy Center
+      </button>
+      <div class="sidebar-foot">
+        <span id="conn-dot" class="dot"></span>
+        <span id="conn-label">connecting…</span>
+      </div>
+    </nav>
+
+    <!-- Main content -->
+    <main class="content">
+      <!-- ============ PANEL 1: LIVE ACTIVITY FEED ============ -->
+      <section id="panel-activity" class="panel active">
+        <header class="panel-head">
+          <h1>Live Activity Feed</h1>
+          <p class="sub">Chronological log of every tool the client invokes.</p>
+        </header>
+        <div id="activity-list" class="activity-list">
+          <p class="empty-state">No activity yet.</p>
+        </div>
+      </section>
+
+      <!-- ============ PANEL 2: MEMORY VAULT MATRIX ============ -->
+      <section id="panel-vault" class="panel">
+        <header class="panel-head">
+          <h1>Memory Vault Matrix</h1>
+          <div class="vault-controls">
+            <input id="vault-search" type="search" placeholder="Search memories…" autocomplete="off" />
+            <select id="vault-tag"><option value="">All projects</option></select>
+            <span id="vault-count" class="count"></span>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="vault-table">
+            <thead>
+              <tr>
+                <th class="col-content">Memory</th>
+                <th class="col-tag">Tag</th>
+                <th class="col-date">Created</th>
+                <th class="col-score">Score</th>
+                <th class="col-act"></th>
+              </tr>
+            </thead>
+            <tbody id="vault-body">
+              <tr><td colspan="5" class="empty-state">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ============ PANEL 3: PRIVACY CONTROL CENTER ============ -->
+      <section id="panel-privacy" class="panel">
+        <header class="panel-head">
+          <h1>Privacy Control Center</h1>
+          <p class="sub">You are in control. Nothing leaves this machine.</p>
+        </header>
+
+        <div class="privacy-card danger-zone">
+          <div>
+            <h2>Nuke Global Memory</h2>
+            <p class="sub">Permanently erase every stored memory and its embedding. This cannot be undone.</p>
+          </div>
+          <button id="nuke-btn" class="btn-nuke">&#x2620; Nuke Everything</button>
+        </div>
+
+        <div class="privacy-card">
+          <h2>Blacklist</h2>
+          <p class="sub">Terms or paths that must never be memorized. Matching content is refused and redacted from logs.</p>
+          <form id="bl-form" class="bl-form">
+            <input id="bl-input" type="text" placeholder="e.g. .env, password, API_KEY" autocomplete="off" />
+            <button type="submit" class="btn-add">Add</button>
+          </form>
+          <div id="bl-list" class="bl-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

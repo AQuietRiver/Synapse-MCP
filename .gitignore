@@ -1,0 +1,29 @@
+# ── Python ──────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# ── Rust / Tauri ────────────────────────────────────────
+target/
+**/*.rs.bk
+
+# ── Node ────────────────────────────────────────────────
+node_modules/
+
+# ── Local runtime data ──────────────────────────────────
+*.db
+*.db-shm
+*.db-wal
+
+# ── OS / editor ─────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
