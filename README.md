@@ -44,8 +44,8 @@ The server and the dashboard share one SQLite file in WAL mode. The dashboard ca
 ## Running the server
 
 ```bash
-git clone https://github.com/AQuietRiver/local-memory-mcp.git
-cd local-memory-mcp
+git clone https://github.com/AQuietRiver/Synapse-MCP.git
+cd Synapse-MCP
 uv sync
 uv run python server.py
 ```
@@ -61,7 +61,7 @@ Add a server entry to your MCP client's configuration file, using an absolute pa
   "mcpServers": {
     "synapse": {
       "command": "uv",
-      "args": ["run", "--directory", "/absolute/path/to/local-memory-mcp", "python", "server.py"]
+      "args": ["run", "--directory", "/absolute/path/to/Synapse-MCP", "python", "server.py"]
     }
   }
 }
@@ -115,7 +115,7 @@ All data lives in a single file at `~/.config/local_memory_mcp/memory.db`. There
 ## Project layout
 
 ```
-local-memory-mcp/
+Synapse-MCP/
 ├── memory_engine.py     # database and embedding engine
 ├── server.py            # FastMCP server exposing the tools
 ├── pyproject.toml       # packaging and dependencies
