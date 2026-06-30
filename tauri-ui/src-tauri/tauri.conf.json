@@ -8,7 +8,7 @@
     "withGlobalTauri": true
   },
   "package": {
-    "productName": "Local Memory MCP",
+    "productName": "Synapse-MCP",
     "version": "0.1.0"
   },
   "tauri": {
@@ -20,7 +20,7 @@
     "bundle": {
       "active": true,
       "targets": "all",
-      "identifier": "com.local-memory-mcp.app",
+      "identifier": "com.synapse-mcp.app",
       "resources": ["vec0.dll"],
       "icon": [
         "icons/32x32.png",
@@ -41,7 +41,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Local Memory MCP",
+        "title": "Synapse-MCP",
         "width": 820,
         "height": 640,
         "minWidth": 480,

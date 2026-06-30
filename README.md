@@ -1,4 +1,4 @@
-# Local Memory MCP
+# Synapse-MCP
 
 Persistent, local semantic memory for tools that speak the Model Context Protocol. A connected client can save notes, context, and preferences during one session and recall them later by meaning rather than exact wording. Everything is kept in a single SQLite file on your machine, and embeddings are computed locally on the CPU.
 
@@ -59,7 +59,7 @@ Add a server entry to your MCP client's configuration file, using an absolute pa
 ```json
 {
   "mcpServers": {
-    "local-memory": {
+    "synapse": {
       "command": "uv",
       "args": ["run", "--directory", "/absolute/path/to/local-memory-mcp", "python", "server.py"]
     }

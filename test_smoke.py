@@ -1,4 +1,4 @@
-"""Smoke test for the local memory engine and MCP tool layer.
+"""Smoke test for the Synapse-MCP engine and MCP tool layer.
 
 Run with:  uv run python test_smoke.py
 Uses a throwaway temp database so it never touches real ~/.config memory.

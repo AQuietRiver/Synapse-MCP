@@ -1,8 +1,8 @@
 {
-  "name": "local-memory-mcp-ui",
+  "name": "synapse-mcp-ui",
   "version": "0.1.0",
   "private": true,
-  "description": "Tauri dashboard for the Local Memory MCP server",
+  "description": "Tauri dashboard for the Synapse-MCP server",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

@@ -14,7 +14,7 @@ from memory_engine import BlacklistedContentError, MemoryEngine
 
 _engine = MemoryEngine()
 
-mcp: FastMCP = FastMCP("Local-Memory-Engine")
+mcp: FastMCP = FastMCP("Synapse-MCP")
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +111,14 @@ def search_memory(
         )
 
     lines: list[str] = [
-        f"## Memory Search Results\n",
+        "## Memory Search Results\n",
         f"**Query**: {query}  |  **Project**: `{project_tag}`  |  "
         f"**Hits**: {len(results)}\n",
         "---\n",
     ]
     for i, r in enumerate(results, start=1):
-        # L2 distance on unit-norm vectors: similarity ≈ 1 − distance (heuristic)
-        score = max(0.0, 1.0 - float(r["distance"]))
+        # Fused vector+keyword relevance, normalised to [0, 1] by the engine.
+        score = float(r["relevance"])
         meta_line = f"\n> *Metadata*: {r['metadata']}" if r["metadata"] else ""
         body = textwrap.indent(r["content"], "> ")
         lines.append(
