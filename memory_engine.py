@@ -1,4 +1,4 @@
-"""Core database and embedding engine for the Local Memory MCP server.
+"""Core database and embedding engine for the Synapse-MCP server.
 
 Owns the SQLite schema shared with the companion desktop UI:
   - memories       : metadata + access tracking for each stored fact
@@ -9,8 +9,9 @@ Owns the SQLite schema shared with the companion desktop UI:
 
 from __future__ import annotations
 
-import math
+import re
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,15 @@ _MODEL_NAME: str = "all-MiniLM-L6-v2"
 _DECAY_HALFLIFE_DAYS: float = 30.0
 _ACCESS_BOOST_PER_HIT: float = 0.05
 _ACCESS_BOOST_CAP: float = 0.5
+
+# Search ranking blend: how much fused relevance (vector + keyword) vs.
+# importance/recency decides final order (see MemoryEngine.search). Sum to 1.0.
+_SEMANTIC_WEIGHT: float = 0.8
+_IMPORTANCE_WEIGHT: float = 0.2
+
+# Reciprocal Rank Fusion constant. Larger flattens the contribution of rank
+# position; 60 is the value from the original RRF paper and a common default.
+_RRF_K: int = 60
 
 
 class BlacklistedContentError(ValueError):
@@ -72,6 +82,11 @@ class MemoryEngine:
     def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
         self._db_path = Path(db_path)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        # One connection is shared across the process. FastMCP can dispatch tool
+        # calls from multiple threads, so every access to the connection is
+        # serialized through this reentrant lock (reentrant because some public
+        # methods call others, e.g. store -> match_blacklist).
+        self._lock = threading.RLock()
         self._conn = self._open_connection()
         self._init_schema()
         self._model: SentenceTransformer | None = None  # lazy-loaded on first encode
@@ -111,6 +126,33 @@ class MemoryEngine:
                 embedding float[384]
             );
 
+            -- Full-text index over content, kept in sync with `memories` via the
+            -- triggers below. Used alongside vector search for hybrid retrieval.
+            CREATE VIRTUAL TABLE IF NOT EXISTS fts_memories USING fts5(
+                content,
+                content='memories',
+                content_rowid='id',
+                tokenize='unicode61'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS memories_fts_ai
+            AFTER INSERT ON memories BEGIN
+                INSERT INTO fts_memories(rowid, content) VALUES (new.id, new.content);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memories_fts_ad
+            AFTER DELETE ON memories BEGIN
+                INSERT INTO fts_memories(fts_memories, rowid, content)
+                VALUES ('delete', old.id, old.content);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memories_fts_au
+            AFTER UPDATE ON memories BEGIN
+                INSERT INTO fts_memories(fts_memories, rowid, content)
+                VALUES ('delete', old.id, old.content);
+                INSERT INTO fts_memories(rowid, content) VALUES (new.id, new.content);
+            END;
+
             CREATE TABLE IF NOT EXISTS activity_log (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts          TEXT    NOT NULL DEFAULT (datetime('now')),
@@ -141,6 +183,18 @@ class MemoryEngine:
         if "last_accessed_at" not in cols:
             self._conn.execute("ALTER TABLE memories ADD COLUMN last_accessed_at TEXT")
 
+        # Backfill the full-text index for databases created before hybrid search
+        # existed: if there are memories but the index holds no documents, rebuild
+        # it from the content table. Cheap and idempotent for the sizes involved.
+        # NOTE: count(*) on an external-content FTS5 table proxies to the content
+        # table, so the true indexed-document count comes from the docsize shadow.
+        mem_count = self._conn.execute("SELECT count(*) FROM memories").fetchone()[0]
+        idx_count = self._conn.execute(
+            "SELECT count(*) FROM fts_memories_docsize"
+        ).fetchone()[0]
+        if mem_count and not idx_count:
+            self._conn.execute("INSERT INTO fts_memories(fts_memories) VALUES ('rebuild')")
+
     def _get_model(self) -> SentenceTransformer:
         if self._model is None:
             self._model = SentenceTransformer(_MODEL_NAME)
@@ -159,7 +213,10 @@ class MemoryEngine:
 
     def blacklist_terms(self) -> list[str]:
         """Return all blacklisted terms (lowercased by the NOCASE collation)."""
-        return [r[0] for r in self._conn.execute("SELECT term FROM blacklist").fetchall()]
+        with self._lock:
+            return [
+                r[0] for r in self._conn.execute("SELECT term FROM blacklist").fetchall()
+            ]
 
     def match_blacklist(self, text: str) -> str | None:
         """Return the first blacklisted term found in *text*, else None."""
@@ -174,15 +231,17 @@ class MemoryEngine:
         term = term.strip()
         if not term:
             return False
-        cur = self._conn.execute(
-            "INSERT OR IGNORE INTO blacklist (term) VALUES (?)", (term,)
-        )
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO blacklist (term) VALUES (?)", (term,)
+            )
+            self._conn.commit()
         return cur.rowcount > 0
 
     def remove_blacklist_term(self, term: str) -> int:
-        cur = self._conn.execute("DELETE FROM blacklist WHERE term = ?", (term,))
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM blacklist WHERE term = ?", (term,))
+            self._conn.commit()
         return cur.rowcount
 
     # ------------------------------------------------------------------
@@ -197,12 +256,13 @@ class MemoryEngine:
         hit = self.match_blacklist(detail)
         if hit is not None:
             safe_detail = f"[redacted — matched blacklisted term '{hit}']"
-        self._conn.execute(
-            "INSERT INTO activity_log (tool, project_tag, detail, result) "
-            "VALUES (?, ?, ?, ?)",
-            (tool, project_tag, safe_detail[:2000], result),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO activity_log (tool, project_tag, detail, result) "
+                "VALUES (?, ?, ?, ?)",
+                (tool, project_tag, safe_detail[:2000], result),
+            )
+            self._conn.commit()
 
     # ------------------------------------------------------------------
     # Core memory API
@@ -223,17 +283,29 @@ class MemoryEngine:
             raise BlacklistedContentError(hit)
 
         embedding = self._encode(content)
-        cur = self._conn.execute(
-            "INSERT INTO memories (content, metadata, project_tag) VALUES (?, ?, ?)",
-            (content, metadata, project_tag),
-        )
-        memory_id = cur.lastrowid
-        self._conn.execute(
-            "INSERT INTO vec_memories(rowid, embedding) VALUES (?, ?)",
-            (memory_id, embedding),
-        )
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO memories (content, metadata, project_tag) VALUES (?, ?, ?)",
+                (content, metadata, project_tag),
+            )
+            memory_id = cur.lastrowid
+            self._conn.execute(
+                "INSERT INTO vec_memories(rowid, embedding) VALUES (?, ?)",
+                (memory_id, embedding),
+            )
+            self._conn.commit()
         return memory_id  # type: ignore[return-value]
+
+    @staticmethod
+    def _fts_query(text: str) -> str:
+        """Turn free text into a safe FTS5 MATCH expression.
+
+        Each word token is quoted and OR-joined so punctuation in the user's
+        query can never be parsed as FTS5 operators. Returns "" when there is
+        nothing to match on (caller then skips the keyword leg).
+        """
+        tokens = re.findall(r"\w+", text)
+        return " OR ".join(f'"{t}"' for t in tokens)
 
     def search(
         self,
@@ -241,72 +313,144 @@ class MemoryEngine:
         project_tag: str = "global",
         limit: int = 5,
     ) -> list[dict[str, Any]]:
-        """Return the *limit* closest memories to *query* within *project_tag*.
+        """Return the *limit* best memories for *query* within *project_tag*.
+
+        Hybrid retrieval: candidates are gathered from both vector similarity
+        (semantic) and FTS5/BM25 (exact keywords — file paths, identifiers,
+        error codes), fused with Reciprocal Rank Fusion, then blended with the
+        importance/decay score so that frequently recalled, recent facts outrank
+        stale one-off matches (see _SEMANTIC_WEIGHT / _IMPORTANCE_WEIGHT).
 
         Recalled rows have their access_count incremented and last_accessed_at
         refreshed, which reinforces their decay score.
         """
         embedding = self._encode(query)
         pool = max(limit * 10, 50)
-        rows = self._conn.execute(
-            """
-            SELECT m.id, m.content, m.metadata, m.project_tag, m.created_at,
-                   m.access_count, m.last_accessed_at, v.distance
-            FROM (
-                SELECT rowid, distance
-                FROM   vec_memories
-                WHERE  embedding MATCH ?
-                ORDER  BY distance
-                LIMIT  ?
-            ) v
-            JOIN memories m ON m.id = v.rowid
-            WHERE m.project_tag = ?
-            ORDER BY v.distance
-            LIMIT ?
-            """,
-            (embedding, pool, project_tag, limit),
-        ).fetchall()
+        fts_match = self._fts_query(query)
 
-        results = [dict(r) for r in rows]
-        if results:
-            ids = [r["id"] for r in results]
+        with self._lock:
+            # Vector leg: K-nearest neighbours by L2 distance, scoped to project.
+            vec_ids = [
+                r[0]
+                for r in self._conn.execute(
+                    """
+                    SELECT m.id
+                    FROM (
+                        SELECT rowid, distance
+                        FROM   vec_memories
+                        WHERE  embedding MATCH ?
+                        ORDER  BY distance
+                        LIMIT  ?
+                    ) v
+                    JOIN memories m ON m.id = v.rowid
+                    WHERE m.project_tag = ?
+                    ORDER BY v.distance
+                    """,
+                    (embedding, pool, project_tag),
+                ).fetchall()
+            ]
+
+            # Keyword leg: BM25 ranking (most negative = best), scoped to project.
+            fts_ids: list[int] = []
+            if fts_match:
+                fts_ids = [
+                    r[0]
+                    for r in self._conn.execute(
+                        """
+                        SELECT m.id
+                        FROM fts_memories f
+                        JOIN memories m ON m.id = f.rowid
+                        WHERE f.fts_memories MATCH ? AND m.project_tag = ?
+                        ORDER BY bm25(f.fts_memories)
+                        LIMIT ?
+                        """,
+                        (fts_match, project_tag, pool),
+                    ).fetchall()
+                ]
+
+            # Reciprocal Rank Fusion of the two ranked id lists.
+            rrf: dict[int, float] = {}
+            for rank, mid in enumerate(vec_ids):
+                rrf[mid] = rrf.get(mid, 0.0) + 1.0 / (_RRF_K + rank + 1)
+            for rank, mid in enumerate(fts_ids):
+                rrf[mid] = rrf.get(mid, 0.0) + 1.0 / (_RRF_K + rank + 1)
+
+            if not rrf:
+                return []
+
+            # Hydrate the fused candidate set with full rows and a real L2
+            # distance (sqlite-vec scalar, so even keyword-only hits get one).
+            ids = list(rrf.keys())
             placeholders = ",".join("?" * len(ids))
-            self._conn.execute(
-                f"UPDATE memories SET access_count = access_count + 1, "
-                f"last_accessed_at = datetime('now') WHERE id IN ({placeholders})",
-                ids,
-            )
-            self._conn.commit()
-        for r in results:
-            r["score"] = compute_decay_score(
-                r["created_at"], r["last_accessed_at"], r["access_count"]
-            )
+            rows = self._conn.execute(
+                f"""
+                SELECT m.id, m.content, m.metadata, m.project_tag, m.created_at,
+                       m.access_count, m.last_accessed_at,
+                       vec_distance_L2(vm.embedding, ?) AS distance
+                FROM memories m
+                JOIN vec_memories vm ON vm.rowid = m.id
+                WHERE m.id IN ({placeholders})
+                """,
+                (embedding, *ids),
+            ).fetchall()
+
+            max_rrf = max(rrf.values())
+            candidates = [dict(r) for r in rows]
+            for r in candidates:
+                r["score"] = compute_decay_score(
+                    r["created_at"], r["last_accessed_at"], r["access_count"]
+                )
+                # Fused relevance normalised to [0, 1] for a stable blend/display.
+                r["relevance"] = rrf[r["id"]] / max_rrf
+                r["rank"] = (
+                    _SEMANTIC_WEIGHT * r["relevance"]
+                    + _IMPORTANCE_WEIGHT * (r["score"] / 100.0)
+                )
+            candidates.sort(key=lambda r: r["rank"], reverse=True)
+            results = candidates[:limit]
+
+            if results:
+                result_ids = [r["id"] for r in results]
+                ph = ",".join("?" * len(result_ids))
+                self._conn.execute(
+                    f"UPDATE memories SET access_count = access_count + 1, "
+                    f"last_accessed_at = datetime('now') WHERE id IN ({ph})",
+                    result_ids,
+                )
+                self._conn.commit()
         return results
 
     def wipe_project(self, project_tag: str) -> int:
         """Delete all memories for *project_tag*; return the count removed."""
-        ids = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT id FROM memories WHERE project_tag = ?", (project_tag,)
-            ).fetchall()
-        ]
-        return self._delete_ids(ids)
+        with self._lock:
+            ids = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT id FROM memories WHERE project_tag = ?", (project_tag,)
+                ).fetchall()
+            ]
+            return self._delete_ids(ids)
 
     def wipe_all(self) -> int:
         """Nuke every memory and its vector; return the count removed."""
-        ids = [r[0] for r in self._conn.execute("SELECT id FROM memories").fetchall()]
-        return self._delete_ids(ids)
+        with self._lock:
+            ids = [
+                r[0] for r in self._conn.execute("SELECT id FROM memories").fetchall()
+            ]
+            return self._delete_ids(ids)
 
     def _delete_ids(self, ids: list[int]) -> int:
         if not ids:
             return 0
         placeholders = ",".join("?" * len(ids))
-        self._conn.execute(
-            f"DELETE FROM vec_memories WHERE rowid IN ({placeholders})", ids
-        )
-        self._conn.execute(f"DELETE FROM memories WHERE id IN ({placeholders})", ids)
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                f"DELETE FROM vec_memories WHERE rowid IN ({placeholders})", ids
+            )
+            self._conn.execute(
+                f"DELETE FROM memories WHERE id IN ({placeholders})", ids
+            )
+            self._conn.commit()
         return len(ids)
 
     def close(self) -> None:

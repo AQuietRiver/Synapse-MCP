@@ -766,7 +766,7 @@ wheels = [
 ]
 
 [[package]]
-name = "local-memory-mcp"
+name = "synapse-mcp"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

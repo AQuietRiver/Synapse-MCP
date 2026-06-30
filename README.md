@@ -1,4 +1,4 @@
-# Local Memory MCP
+# Synapse-MCP
 
 Persistent, local semantic memory for tools that speak the Model Context Protocol. A connected client can save notes, context, and preferences during one session and recall them later by meaning rather than exact wording. Everything is kept in a single SQLite file on your machine, and embeddings are computed locally on the CPU.
 
@@ -44,8 +44,8 @@ The server and the dashboard share one SQLite file in WAL mode. The dashboard ca
 ## Running the server
 
 ```bash
-git clone https://github.com/AQuietRiver/local-memory-mcp.git
-cd local-memory-mcp
+git clone https://github.com/AQuietRiver/Synapse-MCP.git
+cd Synapse-MCP
 uv sync
 uv run python server.py
 ```
@@ -59,9 +59,9 @@ Add a server entry to your MCP client's configuration file, using an absolute pa
 ```json
 {
   "mcpServers": {
-    "local-memory": {
+    "synapse": {
       "command": "uv",
-      "args": ["run", "--directory", "/absolute/path/to/local-memory-mcp", "python", "server.py"]
+      "args": ["run", "--directory", "/absolute/path/to/Synapse-MCP", "python", "server.py"]
     }
   }
 }
@@ -115,7 +115,7 @@ All data lives in a single file at `~/.config/local_memory_mcp/memory.db`. There
 ## Project layout
 
 ```
-local-memory-mcp/
+Synapse-MCP/
 ├── memory_engine.py     # database and embedding engine
 ├── server.py            # FastMCP server exposing the tools
 ├── pyproject.toml       # packaging and dependencies
